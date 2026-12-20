@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>movie editor v4.1</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- トップバー -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span>movie editor</span>
+        <span class="badge">v4.1</span>
+        <button id="infoBtn" class="info-icon-btn" title="使い方・アプリの諸元を表示" aria-label="使い方・アプリの諸元を表示">i</button>
+      </div>
+
+      <div class="history-controls">
+        <button id="undoBtn" class="btn btn-secondary" title="元に戻す (Cmd+Z)" disabled>↶ 戻す</button>
+        <button id="redoBtn" class="btn btn-secondary" title="やり直す (Cmd+Shift+Z)" disabled>↷ やり直し</button>
+        <button id="saveProjectZipBtn" class="btn btn-secondary" title="全レイヤーと素材ファイルを丸ごとZIPで保存">💾 プロジェクト保存</button>
+        <label class="btn btn-secondary" for="loadProjectZipInput" title="保存したプロジェクトZIPを読み込んで編集を再開">📂 プロジェクト読込</label>
+        <input id="loadProjectZipInput" type="file" accept=".zip" hidden />
+        <button id="storageBtn" class="btn btn-secondary" title="サーバー上の不要ファイルを整理">🗂 ストレージ管理</button>
+      </div>
+
+      <div class="topbar-actions">
+        <label class="btn btn-secondary" for="fileInput">＋ 素材を追加</label>
+        <input id="fileInput" type="file" accept="video/*,audio/*,image/*" multiple hidden />
+        <button id="addTextBtn" class="btn btn-secondary">＋ テロップ</button>
+        <button id="addEffectBtn" class="btn btn-secondary" title="モザイク・ぼかし・黒塗り・色反転などのエフェクトレイヤーを追加">＋ モザイク</button>
+                    <select id="aspectRatioSelect" class="select-input" title="アスペクト比（画面サイズ）を切り替え">
+        <option value="16:9" selected>比率: 16:9 (YouTube)</option>
+        <option value="9:16">比率: 9:16 (ショート/TikTok)</option>
+        <option value="1:1">比率: 1:1 (Instagram/正方形)</option>
+      </select>
+      <button id="outputsHistoryBtn" class="btn btn-secondary" title="過去に書き出した動画の一覧・再生・ダウンロード">📜 履歴</button>
+      <button id="exportBtn" class="btn btn-primary">🎬 書き出し</button>
+      </div>
+    </header>
+
+    <!-- 上部3ペイン -->
+    <main class="workspace">
+      <section class="panel browser">
+        <div class="panel-header">1. 素材ライブラリ</div>
+        <div id="dropZone" class="drop-zone">ここに動画・音楽・画像をドロップ<br /><small>4Kなどの重い動画は自動で軽量プロキシ化</small></div>
+        <div id="mediaList" class="media-list"></div>
+      </section>
+
+      <section class="panel viewer">
+        <div class="viewer-screen">
+          <div id="videoStage" class="video-stage">
+            <video id="previewVideo" playsinline></video>
+            <!-- 画像・テロップを共通レイヤーに z-index 順で重ねる -->
+            <div id="compositeOverlayLayer" class="composite-overlay-layer"></div>
+            <div id="viewerPlaceholder" class="viewer-placeholder">左の「＋ 素材を追加」から動画を入れてみましょう</div>
+          </div>
+        </div>
+        <div class="transport-bar">
+          <div class="timecode" id="timecodeDisplay">00:00.00</div>
+          <div class="transport-controls">
+            <button id="prevBtn" class="icon-btn" title="先頭へ">⏮</button>
+            <button id="playPauseBtn" class="icon-btn play-btn" title="再生 / 一時停止 (Space)">▶ 再生</button>
+          </div>
+          <div class="total-time" id="totalDurationDisplay">/ 00:00.00</div>
+        </div>
+      </section>
+
+      <section class="panel inspector">
+        <div class="panel-header">2. 選択中の設定</div>
+        <div id="inspectorEmpty" class="inspector-empty">
+          タイムライン上の動画・テロップ・画像・音声をクリックすると、ここで簡単に編集できます。
+        </div>
+        <div id="inspectorForm" class="inspector-form hidden"></div>
+      </section>
+    </main>
+
+    <!-- タイムライン -->
+    <section class="timeline-area">
+      <div class="timeline-toolbar">
+        <div class="tool-group">
+          <button id="toolSelect" class="tool-btn active" title="選択・移動 (V)">↖ 選択</button>
+          <button id="toolBlade" class="tool-btn" title="ハサミで分割 (B)">✂ 分割</button>
+          <button id="detachAudioBtn" class="tool-btn" title="動画から音声だけを分離（Lカット/Jカット）">🔊 音声を分離</button>
+          <button id="transcribeBtn" class="tool-btn" title="AI（ローカルWhisper）で音声を自動文字起こししてテロップを生成">✨ 自動字幕</button>
+          <label class="toolbar-check"><input id="proxyToggle" type="checkbox" checked /> 軽量プレビュー(プロキシ)</label>
+          <label class="toolbar-check"><input id="snapToggle" type="checkbox" checked /> ピタッと吸着</label>
+        </div>
+        <div class="zoom-group">
+          <span>ズーム</span>
+          <input id="zoomSlider" type="range" min="25" max="150" value="60" />
+        </div>
+      </div>
+
+      <div id="timelineScroll" class="timeline-scroll">
+        <div id="timelineTrackWrap" class="timeline-track-wrap">
+          <div id="ruler" class="ruler"></div>
+
+          <div class="track-row">
+            <div class="track-label" title="テロップ">T</div>
+            <div id="textTrack" class="lane-track text-lane"></div>
+          </div>
+
+          <div class="track-row">
+            <div class="track-label" title="モザイク / ぼかし / 黒塗り / 色反転">効果</div>
+            <div id="effectTrack" class="lane-track effect-lane"></div>
+          </div>
+
+          <div class="track-row">
+            <div class="track-label" title="画像/ロゴ">画像</div>
+            <div id="overlayTrack" class="lane-track overlay-lane"></div>
+          </div>
+
+          <div class="track-row">
+            <div class="track-label" title="メイン動画">動画</div>
+            <div id="magneticTrack" class="lane-track magnetic-track"></div>
+          </div>
+
+          <div class="track-row">
+            <div class="track-label" title="分離音声 / BGM（L・Jカット対応）">音声</div>
+            <div id="bgmTrack" class="lane-track bgm-lane"></div>
+          </div>
+
+          <div id="playhead" class="playhead"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- 使い方・アプリ諸元モーダル（public/app-info.txt を読み込んで表示） -->
+  <div id="infoModal" class="modal hidden">
+    <div class="modal-card info-modal-card">
+      <h3>ℹ️ 使い方・アプリ諸元</h3>
+      <pre id="infoContent" class="info-text-body">読み込み中...</pre>
+      <div class="modal-actions">
+        <button id="closeInfoBtn" class="btn btn-primary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 書き出しモーダル -->
+  <div id="exportModal" class="modal hidden">
+    <div class="modal-card">
+      <h3 id="modalTitle">動画を書き出しています...</h3>
+      <p id="modalDesc">元の高画質ファイルを使用して書き出しています。</p>
+      <div class="progress-wrap"><div id="progressBar" class="progress-bar"></div></div>
+      <div id="progressText" class="progress-text">0%</div>
+      <div id="exportCancelWrap" style="margin-top:12px;text-align:center;">
+        <button id="cancelExportBtn" type="button" class="btn btn-danger">書き出しを中止</button>
+      </div>
+      <div id="modalActions" class="modal-actions hidden">
+        <a id="downloadLink" class="btn btn-primary" download>ダウンロード</a>
+        <button id="closeModalBtn" class="btn btn-secondary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ストレージ管理モーダル -->
+  <div id="storageModal" class="modal hidden">
+    <div class="modal-card storage-card">
+      <h3>🗂 サーバーのストレージ管理</h3>
+      <p>不要になった一時ファイルや書き出し済み動画を整理して空き容量を確保できます。</p>
+      <div id="storageStats" class="storage-stats">読み込み中...</div>
+      <div class="cleanup-actions">
+        <button class="btn btn-secondary" data-cleanup="outputs">書き出し済み動画を削除</button>
+        <button class="btn btn-secondary" data-cleanup="temp">一時ファイル（プロキシ・サムネ）を削除</button>
+        <button class="btn btn-danger" data-cleanup="all">アップロード素材も含めすべて削除</button>
+      </div>
+      <div class="modal-actions">
+        <button id="closeStorageBtn" class="btn btn-primary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- 自動文字起こし（Whisper）モーダル -->
+  <div id="transcribeModal" class="modal hidden">
+    <div class="modal-card">
+      <h3>✨ AI自動文字起こし（テロップ生成）</h3>
+      <p>完全ローカルの Whisper（Transformers.js）で音声を解析し、タイムラインに字幕テロップを自動配置します。<br /><small>※初回のみモデルデータのダウンロードに時間がかかります。</small></p>
+      <div class="asr-form">
+        <div class="field">
+          <label>音声の言語</label>
+          <select id="asrLanguage">
+            <option value="japanese" selected>日本語</option>
+            <option value="english">英語</option>
+            <option value="auto">自動判定</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>認識モデル（精度と速度のバランス）</label>
+          <select id="asrModel">
+            <option value="Xenova/whisper-tiny">軽量・高速（tiny）</option>
+            <option value="Xenova/whisper-base">標準（base）</option>
+            <option value="Xenova/whisper-small" selected>高精度（small / おすすめ）</option>
+          </select>
+        </div>
+      </div>
+      <div id="asrStatus" class="asr-status hidden">解析中です... しばらくお待ちください。</div>
+      <div class="modal-actions">
+        <button id="runTranscribeBtn" class="btn btn-primary">文字起こしを開始</button>
+        <button id="closeTranscribeBtn" class="btn btn-secondary">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+
+
+
+  <!-- 書き出し設定モーダル（形式・解像度・エンコーダー・アスペクト比） -->
+  <div id="exportSettingsModal" class="modal hidden">
+    <div class="modal-card" style="max-width:460px;width:92vw;">
+      <div class="modal-header">
+        <span style="font-weight:700;">🎬 書き出し設定</span>
+        <button id="closeExportSettingsBtn" class="btn btn-secondary">閉じる</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;">
+        <div class="field">
+          <label for="formatSelect">保存形式（フォーマット）</label>
+          <select id="formatSelect" class="select-input full-width">
+            <option value="mp4" selected>MP4 (H.264 / 最も汎用的)</option>
+            <option value="mov">MOV (QuickTime / Mac向け)</option>
+            <option value="mxf">MXF (放送・業務用)</option>
+            <option value="webm">WebM (Web向け軽量)</option>
+            <option value="mkv">MKV (高互換コンテナ)</option>
+            <option value="avi">AVI (レガシー形式)</option>
+            <option value="gif">GIF (アニメーション)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="resolutionSelect">解像度</label>
+          <select id="resolutionSelect" class="select-input full-width">
+            <option value="4k">4K (Ultra HD)</option>
+            <option value="1080p" selected>FHD (1080p / おすすめ)</option>
+            <option value="720p">HD (720p / 軽量)</option>
+            <option value="480p">SD (480p / 最小)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="exportEncoder">エンコーダー（書き出しエンジン）</label>
+          <select id="exportEncoder" class="select-input full-width">
+            <option value="auto" selected>エンコーダー: 自動</option>
+            <option value="h264_videotoolbox">高速 (Mac / VideoToolbox)</option>
+            <option value="libx264">標準・高画質 (libx264)</option>
+          </select>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:6px;">
+          <button id="cancelExportSettingsBtn" class="btn btn-secondary">キャンセル</button>
+          <button id="confirmExportBtn" class="btn btn-primary">この設定で書き出し開始</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 書き出し完了プレビューモーダル -->
+  <div id="exportPreviewModal" class="modal hidden">
+    <div class="modal-card" style="max-width:720px;width:92vw;">
+      <div class="modal-header">
+        <span style="font-weight:700;">🎬 書き出し完了プレビュー</span>
+        <button id="closeExportPreviewBtn" class="btn btn-secondary">閉じる</button>
+      </div>
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;align-items:center;">
+        <video id="exportPreviewVideo" controls playsinline style="width:100%;max-height:58vh;background:#000;border-radius:8px;"></video>
+        <div style="display:flex;gap:10px;width:100%;justify-content:flex-end;align-items:center;">
+          <span id="exportPreviewInfo" style="margin-right:auto;font-size:12px;color:var(--text-muted);"></span>
+          <a id="exportDownloadLink" class="btn btn-primary" download>⬇ ダウンロード</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 過去の書き出し履歴モーダル -->
+  <div id="outputsHistoryModal" class="modal hidden">
+    <div class="modal-card" style="max-width:680px;width:92vw;">
+      <div class="modal-header">
+        <span style="font-weight:700;">📜 過去の書き出し履歴</span>
+        <button id="closeOutputsHistoryBtn" class="btn btn-secondary">閉じる</button>
+      </div>
+      <div class="modal-body" style="max-height:62vh;overflow-y:auto;">
+        <div id="outputsHistoryList" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 共通処理中オーバーレイ（アップロード・プロキシ生成・ZIP保存/読込・削除・解析など） -->
+  <div id="globalLoadingOverlay" class="loading-overlay hidden" role="status" aria-live="polite">
+    <div class="loading-card">
+      <div class="spinner"></div>
+      <div id="loadingTitle" class="loading-title">処理中です...</div>
+      <div id="loadingDetail" class="loading-detail">そのまましばらくお待ちください。</div>
+      <div id="loadingElapsed" class="loading-elapsed">経過時間: 0秒</div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
